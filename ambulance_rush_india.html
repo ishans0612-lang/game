@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Ambulance Rush: India</title>
+<style>
+:root{--ink:#152238;--glass:#10233bd9;--yellow:#ffd34e}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#b8d8a0;font-family:system-ui,Segoe UI,sans-serif;color:white;touch-action:none}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;inset:0;pointer-events:none;padding:12px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.panel{background:var(--glass);border:1px solid #ffffff35;border-radius:15px;padding:9px 12px;box-shadow:0 5px 18px #07162945;backdrop-filter:blur(7px)}
+.brand{font-weight:900;font-size:clamp(13px,2.4vw,19px);letter-spacing:.4px}.sub{font-size:10px;opacity:.78}.stats{display:flex;gap:7px}.stat{text-align:center;min-width:65px}.stat b{display:block;font-size:18px;color:var(--yellow)}.stat span{font-size:9px;opacity:.8;text-transform:uppercase;letter-spacing:1px}
+#mission{position:fixed;top:84px;left:50%;transform:translateX(-50%);max-width:calc(100% - 24px);white-space:nowrap;text-align:center;font-size:12px}
+#map{position:fixed;right:12px;top:96px;width:112px;height:112px;border-radius:12px;border:2px solid #fff9;background:#142b3c;box-shadow:0 4px 15px #0005}
+#start,#over{position:fixed;inset:0;display:grid;place-items:center;background:linear-gradient(#10243dcc,#10243d99);padding:18px}
+.dialog{max-width:440px;width:100%;text-align:center;background:#10243df2;border:1px solid #ffffff35;border-radius:24px;padding:24px;box-shadow:0 18px 60px #06132188}
+.dialog h1{font-size:clamp(25px,6vw,42px);line-height:1.05;margin:5px 0 10px}.dialog p{color:#d7e6ee;font-size:14px;line-height:1.5}
+button{border:0;border-radius:13px;padding:13px 22px;background:var(--yellow);color:#182538;font-weight:900;font-size:15px;cursor:pointer}
+#start .hint{font-size:11px;opacity:.75;margin-top:13px}
+#controls{position:fixed;bottom:15px;left:15px;display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(2,45px);gap:5px;opacity:.8}
+.ctrl{pointer-events:auto;border:1px solid #ffffff70;background:#10243dbb;color:white;border-radius:12px;font-size:20px;padding:0;touch-action:none}
+#up{grid-column:2}#left{grid-column:1;grid-row:2}#down{grid-column:2;grid-row:2}#right{grid-column:3;grid-row:2}
+#siren{position:fixed;bottom:20px;right:16px;pointer-events:auto;background:#d94141;color:white;border-radius:50%;width:60px;height:60px;padding:0;font-size:11px;box-shadow:0 4px 14px #0005}
+#toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:#10243de8;padding:9px 14px;border-radius:12px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none}
+@media(min-width:800px){#controls{left:22px;bottom:20px;transform:scale(1.08);transform-origin:bottom left}#siren{right:25px;bottom:25px}}
+@media(max-width:520px){#map{width:88px;height:88px;top:104px}.stats{gap:4px}.stat{min-width:49px}.stat b{font-size:15px}.panel{padding:8px}.brand{font-size:13px}#mission{top:66px;font-size:10px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div class="panel"><div class="brand">🚑 AMBULANCE RUSH</div><div class="sub">INDIA • CITY RESCUE</div></div>
+ <div class="stats panel"><div class="stat"><b id="rescues">0</b><span>Rescues</span></div><div class="stat"><b id="time">90</b><span>Seconds</span></div><div class="stat"><b id="speed">0</b><span>Speed</span></div></div>
+</div>
+<div id="mission" class="panel">🚨 Pick up patients 🟢 and reach the hospital 🏥</div>
+<canvas id="map"></canvas>
+<div id="controls">
+ <button class="ctrl" id="up">▲</button><button class="ctrl" id="left">◀</button><button class="ctrl" id="down">▼</button><button class="ctrl" id="right">▶</button>
+</div>
+<button id="siren">🔊<br>SIREN</button>
+<div id="toast"></div>
+<div id="start"><div class="dialog"><div style="font-size:52px">🚑</div><h1>AMBULANCE<br><span style="color:#ffd34e">RUSH: INDIA</span></h1><p>Race through colourful Indian streets, dodge traffic, collect patients and get them safely to the hospital. Explore the city freely!</p><button id="play">START RESCUE</button><div class="hint">PC: WASD / Arrow keys • Mobile: use the direction pad</div></div></div>
+<div id="over" style="display:none"><div class="dialog"><div style="font-size:45px">🏥</div><h1>SHIFT COMPLETE</h1><p id="result">You helped the city!</p><button id="again">PLAY AGAIN</button></div></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d'),map=document.getElementById('map'),mctx=map.getContext('2d');
+let W=0,H=0,dpr=1,playing=false,last=0,elapsed=0,rescues=0,toastTimer=0,siren=false;
+const world={w:2400,h:2400,road:150,block:250};
+const player={x:1200,y:1200,a:-Math.PI/2,v:0};
+let traffic=[],people=[],buildings=[],decor=[],keys={},cam={x:0,y:0};
+const colors=['#e7a15d','#e6c96e','#db8d79','#b6c5a0','#d7a7a2','#8bb7bd','#d9d1ad'];
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);map.width=map.clientWidth*dpr;map.height=map.clientHeight*dpr}
+addEventListener('resize',resize);resize();
+function rand(a,b){return a+Math.random()*(b-a)}
+function buildCity(){
+ buildings=[];decor=[];traffic=[];people=[];
+ for(let y=90;y<world.h;y+=world.block+world.road)for(let x=90;x<world.w;x+=world.block+world.road){
+  let w=rand(145,210),h=rand(145,205);
+  buildings.push({x:x+rand(-12,12),y:y+rand(-12,12),w,h,c:colors[Math.floor(Math.random()*colors.length)],type:Math.random()});
+ }
+ for(let i=0;i<90;i++)decor.push({x:rand(20,world.w-20),y:rand(20,world.h-20),type:Math.random()});
+ for(let i=0;i<28;i++)spawnTraffic();
+ for(let i=0;i<7;i++)spawnPerson();
+}
+function spawnTraffic(){
+ let horizontal=Math.random()<.5,dir=Math.random()<.5?1:-1;
+ let lane= Math.floor(rand(0,8))*(world.block+world.road)+world.block+world.road/2;
+ traffic.push({x:horizontal?rand(0,world.w):lane,y:horizontal?lane:rand(0,world.h),horizontal,dir,s:rand(65,115),c:['#f6c445','#2f8cc4','#e9ecef','#d94c43','#4caa75'][Math.floor(Math.random()*5)],kind:Math.random()<.22?'auto':'car'});
+}
+function spawnPerson(){people.push({x:rand(100,world.w-100),y:rand(100,world.h-100),got:false})}
+function roundRect(c,x,y,w,h,r){c.beginPath();c.roundRect(x,y,w,h,r);c.fill()}
+function drawBuilding(b){
+ ctx.fillStyle='#0002';roundRect(ctx,b.x+5,b.y+7,b.w,b.h,9);
+ ctx.fillStyle=b.c;roundRect(ctx,b.x,b.y,b.w,b.h,8);
+ ctx.fillStyle='#ffffff55';for(let x=b.x+14;x<b.x+b.w-10;x+=30)for(let y=b.y+15;y<b.y+b.h-10;y+=30)roundRect(ctx,x,y,12,15,2);
+ ctx.fillStyle='#79533b';roundRect(ctx,b.x+b.w*.42,b.y+b.h-24,22,24,3);
+}
+function drawRoads(){
+ ctx.fillStyle='#86b879';ctx.fillRect(0,0,world.w,world.h);
+ // compact Indian neighbourhood grid
+ for(let x=0;x<world.w;x+=world.block+world.road){
+  ctx.fillStyle='#b9b4a8';ctx.fillRect(x,0,world.road,world.h);
+  ctx.fillStyle='#4d5358';ctx.fillRect(x+9,0,world.road-18,world.h);
+  ctx.fillStyle='#e8d99a';for(let y=0;y<world.h;y+=42)ctx.fillRect(x+world.road/2-2,y,4,22);
+ }
+ for(let y=0;y<world.h;y+=world.block+world.road){
+  ctx.fillStyle='#b9b4a8';ctx.fillRect(0,y,world.w,world.road);
+  ctx.fillStyle='#4d5358';ctx.fillRect(0,y+9,world.w,world.road-18);
+  ctx.fillStyle='#e8d99a';for(let x=0;x<world.w;x+=42)ctx.fillRect(x,y+world.road/2-2,22,4);
+ }
+}
+function drawDecor(){
+ for(const d of decor){ctx.fillStyle=d.type<.5?'#287b43':'#b45b35';if(d.type<.5){ctx.beginPath();ctx.arc(d.x,d.y,10,0,7);ctx.fill();ctx.fillStyle='#76533a';ctx.fillRect(d.x-2,d.y+5,4,10)}else{ctx.fillRect(d.x-8,d.y-7,16,14);ctx.fillStyle='#f6d36b';ctx.fillRect(d.x-5,d.y-4,10,8)}}
+}
+function drawCar(o){
+ ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.horizontal?0:Math.PI/2);
+ ctx.fillStyle='#0005';roundRect(ctx,-17,-10,39,25,6);ctx.fillStyle=o.c;roundRect(ctx,-20,-13,40,26,6);
+ ctx.fillStyle='#bde0e8';roundRect(ctx,-8,-10,16,20,3);ctx.fillStyle='#292f35';ctx.fillRect(-14,-15,8,3);ctx.fillRect(7,-15,8,3);ctx.fillRect(-14,12,8,3);ctx.fillRect(7,12,8,3);
+ if(o.kind==='auto'){ctx.fillStyle='#e6b72e';roundRect(ctx,-7,-12,14,24,4)}
+ ctx.restore();
+}
+function drawAmbulance(){
+ ctx.save();ctx.translate(player.x,player.y);ctx.rotate(player.a);
+ ctx.fillStyle='#0006';roundRect(ctx,-20,-13,44,29,7);
+ ctx.fillStyle='#f5f5f2';roundRect(ctx,-23,-15,46,30,6);
+ ctx.fillStyle='#e33e3e';ctx.fillRect(-23,-15,46,5);ctx.fillRect(-23,10,46,5);
+ ctx.fillStyle='#b9dfe9';roundRect(ctx,5,-10,12,20,3);
+ ctx.fillStyle='#e33e3e';ctx.fillRect(-9,-10,6,20);ctx.fillRect(-15,-3,18,6);
+ ctx.fillStyle=siren&&Math.floor(elapsed*8)%2?'#ff3434':'#388dff';ctx.fillRect(-4,-18,9,4);
+ ctx.restore();
+}
+function drawPeople(){for(const p of people)if(!p.got){ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(p.x,p.y,9,0,7);ctx.fill();ctx.fillStyle='#21c77a';ctx.fillRect(p.x-3,p.y-3,6,6);ctx.fillStyle='#10243d';ctx.font='12px sans-serif';ctx.fillText('✚',p.x-4,p.y+4)}}
+function drawHospital(){let x=1200,y=930;ctx.fillStyle='#fff';roundRect(ctx,x-45,y-35,90,70,9);ctx.fillStyle='#d84a45';ctx.fillRect(x-6,y-24,12,48);ctx.fillRect(x-24,y-6,48,12);ctx.fillStyle='#263e54';ctx.font='bold 12px sans-serif';ctx.textAlign='center';ctx.fillText('HOSPITAL',x,y+53);ctx.textAlign='left'}
+function showToast(s){const t=document.getElementById('toast');t.textContent=s;t.style.opacity=1;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.opacity=0,1800)}
+function update(dt){
+ elapsed+=dt;document.getElementById('time').textContent=Math.max(0,Math.ceil(90-elapsed));if(elapsed>=90){finish();return}
+ const up=keys.ArrowUp||keys.w,down=keys.ArrowDown||keys.s,left=keys.ArrowLeft||keys.a,right=keys.ArrowRight||keys.d;
+ if(up)player.v=Math.min(210,player.v+240*dt);else if(down)player.v=Math.max(-90,player.v-260*dt);else player.v*=Math.pow(.94,dt*60);
+ if(left)player.a-=2.6*dt*(.45+Math.abs(player.v)/170);if(right)player.a+=2.6*dt*(.45+Math.abs(player.v)/170);
+ player.x+=Math.cos(player.a)*player.v*dt;player.y+=Math.sin(player.a)*player.v*dt;
+ player.x=Math.max(18,Math.min(world.w-18,player.x));player.y=Math.max(18,Math.min(world.h-18,player.y));
+ for(const t of traffic){if(t.horizontal)t.x+=t.s*t.dir*dt;else t.y+=t.s*t.dir*dt;if(t.x< -60)t.x=world.w+50;if(t.x>world.w+60)t.x=-50;if(t.y< -60)t.y=world.h+50;if(t.y>world.h+60)t.y=-50;
+  if(Math.hypot(t.x-player.x,t.y-player.y)<29){player.v*=.82;player.x-=Math.cos(player.a)*5;player.y-=Math.sin(player.a)*5}
+ }
+ for(const p of people)if(!p.got&&Math.hypot(p.x-player.x,p.y-player.y)<36){p.got=true;rescues++;document.getElementById('rescues').textContent=rescues;showToast('Patient picked up! Take them to 🏥 hospital');}
+ if(rescues>0&&Math.hypot(player.x-1200,player.y-930)<65){rescues--;document.getElementById('rescues').textContent=rescues;showToast('Patient safely delivered! +100 points');}
+ document.getElementById('speed').textContent=Math.round(Math.abs(player.v)/2);
+ cam.x=Math.max(0,Math.min(world.w-W,player.x-W/2));cam.y=Math.max(0,Math.min(world.h-H,player.y-H/2));
+}
+function render(){
+ ctx.clearRect(0,0,W,H);ctx.save();ctx.translate(-cam.x,-cam.y);
+ drawRoads();drawDecor();for(const b of buildings)drawBuilding(b);drawHospital();drawPeople();for(const t of traffic)drawCar(t);drawAmbulance();ctx.restore();
+ // mini map
+ const mw=map.width,mh=map.height;mctx.fillStyle='#83b77a';mctx.fillRect(0,0,mw,mh);mctx.fillStyle='#50565b';
+ for(let x=0;x<world.w;x+=400)mctx.fillRect(x/world.w*mw,0,world.road/world.w*mw,mh);
+ for(let y=0;y<world.h;y+=400)mctx.fillRect(0,y/world.h*mh,mw,world.road/world.h*mh);
+ mctx.fillStyle='#fff';mctx.fillRect(1200/world.w*mw-3,930/world.h*mh-3,6,6);mctx.fillStyle='#ffdf4f';mctx.beginPath();mctx.arc(player.x/world.w*mw,player.y/world.h*mh,4,0,7);mctx.fill();
+}
+function loop(ts){if(!playing)return;let dt=Math.min((ts-last)/1000,.04)||0;last=ts;update(dt);render();if(playing)requestAnimationFrame(loop)}
+function start(){elapsed=0;rescues=0;player.x=1200;player.y=1200;player.a=-Math.PI/2;player.v=0;buildCity();document.getElementById('rescues').textContent='0';document.getElementById('start').style.display='none';document.getElementById('over').style.display='none';playing=true;last=performance.now();requestAnimationFrame(loop)}
+function finish(){playing=false;document.getElementById('result').textContent=`You delivered ${rescues} patient${rescues===1?'':'s'}! Explore again and beat your rescue record.`;document.getElementById('over').style.display='grid'}
+document.getElementById('play').onclick=start;document.getElementById('again').onclick=start;
+addEventListener('keydown',e=>{keys[e.key]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault()});
+addEventListener('keyup',e=>keys[e.key]=false);
+[['up','ArrowUp'],['down','ArrowDown'],['left','ArrowLeft'],['right','ArrowRight']].forEach(([id,k])=>{const b=document.getElementById(id);b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true;b.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false))});
+document.getElementById('siren').onclick=()=>{siren=!siren;document.getElementById('siren').innerHTML=siren?'🚨<br>ON':'🔊<br>SIREN';showToast(siren?'Siren on!':'Siren off')};
+buildCity();render();
+})();
+</script>
+</body>
+</html>
